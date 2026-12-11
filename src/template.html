@@ -99,25 +99,12 @@
 
     <ul id="results"></ul>
 
-    <div class="toolbar">
-      <input id="q" type="search" placeholder="수취인 / 상품명 / 모델명 / 옵션 검색">
-      <button id="reset" class="btn ghost sm">검색 초기화</button>
-      <span class="cnt" id="cnt"></span>
-    </div>
-    <div class="tablewrap">
-      <table>
-        <thead id="thead"></thead>
-        <tbody id="tbody"></tbody>
-      </table>
-      <div class="empty" id="empty">엑셀 파일을 올리면 정렬된 결과가 여기에 표시됩니다.</div>
-    </div>
-
     <details class="rules">
       <summary>적용되는 작업</summary>
       <ul>
         <li>행 높이 18</li>
         <li>정렬: 옵션(수집) 오름차순 → 모델명 오름차순 (결과적으로 모델명 1순위, 같은 모델명 안에서 옵션(수집) 순)</li>
-        <li>칸 넓이: 열별 가장 긴 글자에 맞춰 자동 조정</li>
+        <li>칸 넓이: 열별 가장 긴 글자에 딱 맞게 자동으로 줄임 (맑은 고딕 실제 글자 폭 기준)</li>
         <li>인쇄: A4 가로, 가로폭 1페이지에 맞춤, 제목 행 반복</li>
         <li>저장 이름: 원본이름_정렬완료.xlsx (원본 파일은 바뀌지 않음)</li>
       </ul>
@@ -131,6 +118,22 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var results = [], cur = -1;
+
+  // 맑은 고딕이 설치된 PC(윈도우)에서는 실제 글자 폭을 재고, 없으면 어림 계산으로 대신함
+  var measure = (function () {
+    var ctx = null;
+    try { ctx = document.createElement("canvas").getContext("2d"); } catch (e) { ctx = null; }
+    if (!ctx) return null;
+    function w(font, text) { ctx.font = font; return ctx.measureText(text).width; }
+    var probe = "가나다라마바사abcXYZ0123()[]_/-";
+    var installed = w('13px "Malgun Gothic", serif', probe) === w('13px "Malgun Gothic", sans-serif', probe) &&
+                    w('13px "Malgun Gothic", serif', probe) !== w('13px "__none__", serif', probe);
+    if (!installed) return null;
+    return function (text, f) {
+      var px = (f.size || 10) * 96 / 72;
+      return w((f.bold ? "bold " : "") + px + 'px "Malgun Gothic", sans-serif', text);
+    };
+  })();
 
   function download(blob, name) {
     var a = document.createElement("a");
@@ -155,47 +158,19 @@
     $("dl-main").disabled = !r;
   }
 
-  function renderTable() {
-    var r = results[cur], thead = $("thead"), tbody = $("tbody");
-    thead.textContent = ""; tbody.textContent = "";
-    if (!r) { $("empty").style.display = ""; $("cnt").textContent = ""; return; }
-    $("empty").style.display = "none";
-    var h = r.preview.headers, qi = h.indexOf("수량");
-    var tr = document.createElement("tr");
-    h.forEach(function (name, i) {
-      var th = document.createElement("th"); th.textContent = name;
-      if (i === qi) th.className = "num"; tr.appendChild(th);
-    });
-    thead.appendChild(tr);
-    var q = $("q").value.trim().toLowerCase(), shown = 0;
-    r.preview.rows.forEach(function (row) {
-      if (q && row.join(" ").toLowerCase().indexOf(q) < 0) return;
-      shown++;
-      var tr2 = document.createElement("tr");
-      row.forEach(function (v, i) {
-        var td = document.createElement("td"); td.textContent = v;
-        if (i === qi) td.className = "num"; tr2.appendChild(td);
-      });
-      tbody.appendChild(tr2);
-    });
-    $("cnt").textContent = r.preview.rows.length + "건 중 " + shown + "건 표시";
-  }
-
   function renderList() {
     var ul = $("results"); ul.textContent = "";
     results.forEach(function (r, i) {
       var li = document.createElement("li"); if (i === cur) li.className = "cur";
       var name = document.createElement("span"); name.className = "name"; name.textContent = r.name; li.appendChild(name);
       var st = document.createElement("span"); st.className = "ok"; st.textContent = r.rows + "건 정렬 완료"; li.appendChild(st);
-      var v = document.createElement("button"); v.className = "btn ghost sm"; v.textContent = "미리보기";
-      v.onclick = function () { cur = i; refresh(); }; li.appendChild(v);
       var d = document.createElement("button"); d.className = "btn sm"; d.textContent = "다운로드";
       d.onclick = function () { download(r.blob, r.outName); }; li.appendChild(d);
       ul.appendChild(li);
     });
   }
 
-  function refresh() { updateStats(); renderList(); renderTable(); }
+  function refresh() { updateStats(); renderList(); }
 
   function addError(fileName, msg) {
     var li = document.createElement("li");
@@ -211,7 +186,7 @@
       var f = files[i];
       if (!/\.xlsx$/i.test(f.name)) { addError(f.name, ".xlsx 파일만 지원합니다"); continue; }
       try {
-        var res = await SabangnetSorter.sortWorkbook(ExcelJS, await f.arrayBuffer(), { onePage: $("mode").value === "one" });
+        var res = await SabangnetSorter.sortWorkbook(ExcelJS, await f.arrayBuffer(), { onePage: $("mode").value === "one", measure: measure || undefined });
         var item = {
           name: f.name, rows: res.rows, preview: res.preview,
           outName: f.name.replace(/\.xlsx$/i, "") + "_정렬완료.xlsx",
@@ -226,8 +201,6 @@
 
   $("file").addEventListener("change", function () { handle(this.files); this.value = ""; });
   $("dl-main").addEventListener("click", function () { var r = results[cur]; if (r) download(r.blob, r.outName); });
-  $("q").addEventListener("input", renderTable);
-  $("reset").addEventListener("click", function () { $("q").value = ""; renderTable(); });
 
   var panel = $("panel");
   ["dragenter", "dragover"].forEach(function (t) { panel.addEventListener(t, function (e) { e.preventDefault(); panel.classList.add("over"); }); });

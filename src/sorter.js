@@ -8,9 +8,12 @@
     ROW_HEIGHT: 18,
     SORT_COLUMNS: ["옵션(수집)", "모델명"], // 엑셀에서 정렬한 순서 (나중에 한 것이 1순위)
     HEADER_KEY: "모델명",
-    MIN_WIDTH: 4,
-    MAX_WIDTH: 50,
-    WIDTH_PADDING: 2,
+    MIN_WIDTH: 3,
+    MAX_WIDTH: 60,
+    MDW: 7,            // 기본 글꼴(Calibri 11) 숫자 한 글자 폭(px) = 엑셀 칸 넓이 1
+    CELL_PAD_PX: 5,    // 엑셀이 칸마다 더하는 좌우 여백(px)
+    SAFE_PX: 3,        // 글자가 잘리지 않도록 더하는 여유(px)
+    SAFE_PER_CHAR: 0.2,  // 글자 수에 비례한 여유(px)
     // (1)번 파일과 동일한 인쇄 여백(인치)
     MARGINS: { left: 0.3937, right: 0.7087, top: 0.3937, bottom: 0, header: 0, footer: 0 },
     PAPER_A4: 9,
@@ -29,10 +32,28 @@
     return String(v);
   }
 
-  function displayWidth(v) {
-    var s = plain(v), w = 0;
-    for (var ch of s) w += WIDE.test(ch) ? 2 : 1;
-    return w;
+  // 글자 폭(px) 어림 계산 - 브라우저에서 맑은 고딕을 쓸 수 없을 때만 사용
+  function heuristicPx(text, font) {
+    var scale = (font.size || 10) / 10, bold = font.bold ? 1.06 : 1, w = 0;
+    for (var ch of text) {
+      var px;
+      if (WIDE.test(ch)) px = 13.3;
+      else if (/[0-9]/.test(ch)) px = 7.0;
+      else if (/[A-Z]/.test(ch)) px = 8.2;
+      else if (/[a-z]/.test(ch)) px = 6.9;
+      else if (ch === " ") px = 3.8;
+      else if (/[()\[\]]/.test(ch)) px = 4.6;
+      else if (/[_]/.test(ch)) px = 6.6;
+      else if (/[\/\-.,:;]/.test(ch)) px = 4.6;
+      else px = 7.5;
+      w += px;
+    }
+    return w * scale * bold;
+  }
+
+  function fontOf(cell) {
+    var f = cell.font || {};
+    return { name: f.name || "맑은 고딕", size: f.size || 10, bold: !!f.bold };
   }
 
   // 엑셀 '텍스트 오름차순': 대소문자 무시, 빈칸은 맨 뒤
@@ -52,7 +73,7 @@
     return s;
   }
 
-  function processSheet(ws, onePage) {
+  function processSheet(ws, onePage, ctx) {
     var maxCol = ws.columnCount, headerRow = null, r, c;
     for (r = 1; r <= Math.min(ws.rowCount, 20) && headerRow === null; r++) {
       for (c = 1; c <= maxCol; c++) {
@@ -96,12 +117,24 @@
     // 행 높이
     for (r = 1; r <= last; r++) ws.getRow(r).height = CFG.ROW_HEIGHT;
 
-    // 칸 넓이: 가장 긴 글자에 맞춤
+    // 칸 넓이: 실제 글자 폭(px)으로 재서 가장 긴 글자에 딱 맞춤
+    var measure = ctx.measure || heuristicPx;
     for (c = 1; c <= maxCol; c++) {
-      var longest = 0;
-      for (r = headerRow; r <= last; r++) longest = Math.max(longest, displayWidth(ws.getCell(r, c).value));
-      var w = Math.min(Math.max(longest + CFG.WIDTH_PADDING, CFG.MIN_WIDTH), CFG.MAX_WIDTH);
-      ws.getColumn(c).width = Math.round(w * 10) / 10;
+      var maxPx = 0;
+      for (r = headerRow; r <= last; r++) {
+        var cell = ws.getCell(r, c), text = plain(cell.value);
+        if (text === "") continue;
+        var px = measure(text, fontOf(cell)) + CFG.SAFE_PX + CFG.SAFE_PER_CHAR * text.length;
+        if (px > maxPx) maxPx = px;
+      }
+      var w = (maxPx + CFG.CELL_PAD_PX) / CFG.MDW;
+      w = Math.min(Math.max(w, CFG.MIN_WIDTH), CFG.MAX_WIDTH);
+      ws.getColumn(c).width = Math.round(w * 100) / 100;
+      // 줄바꿈 끄기: 칸이 딱 맞을 때 마지막 단어가 아래 줄로 넘어가 잘리는 것을 방지
+      for (r = headerRow; r <= last; r++) {
+        var cc = ws.getCell(r, c);
+        cc.alignment = Object.assign({}, cc.alignment, { wrapText: false });
+      }
     }
 
     // 인쇄 설정: A4 가로, 가로폭 1페이지, 제목 행 반복
@@ -130,7 +163,7 @@
     var done = 0, firstErr = null, preview = null;
     wb.worksheets.forEach(function (ws) {
       try {
-        var res = processSheet(ws, !!opts.onePage);
+        var res = processSheet(ws, !!opts.onePage, { measure: opts.measure });
         done += res.count;
         preview = preview || res.preview;
       } catch (e) { firstErr = firstErr || e; }

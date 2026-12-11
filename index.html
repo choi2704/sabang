@@ -99,25 +99,12 @@
 
     <ul id="results"></ul>
 
-    <div class="toolbar">
-      <input id="q" type="search" placeholder="수취인 / 상품명 / 모델명 / 옵션 검색">
-      <button id="reset" class="btn ghost sm">검색 초기화</button>
-      <span class="cnt" id="cnt"></span>
-    </div>
-    <div class="tablewrap">
-      <table>
-        <thead id="thead"></thead>
-        <tbody id="tbody"></tbody>
-      </table>
-      <div class="empty" id="empty">엑셀 파일을 올리면 정렬된 결과가 여기에 표시됩니다.</div>
-    </div>
-
     <details class="rules">
       <summary>적용되는 작업</summary>
       <ul>
         <li>행 높이 18</li>
         <li>정렬: 옵션(수집) 오름차순 → 모델명 오름차순 (결과적으로 모델명 1순위, 같은 모델명 안에서 옵션(수집) 순)</li>
-        <li>칸 넓이: 열별 가장 긴 글자에 맞춰 자동 조정</li>
+        <li>칸 넓이: 열별 가장 긴 글자에 딱 맞게 자동으로 줄임 (맑은 고딕 실제 글자 폭 기준)</li>
         <li>인쇄: A4 가로, 가로폭 1페이지에 맞춤, 제목 행 반복</li>
         <li>저장 이름: 원본이름_정렬완료.xlsx (원본 파일은 바뀌지 않음)</li>
       </ul>
@@ -180,9 +167,12 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     ROW_HEIGHT: 18,
     SORT_COLUMNS: ["옵션(수집)", "모델명"], // 엑셀에서 정렬한 순서 (나중에 한 것이 1순위)
     HEADER_KEY: "모델명",
-    MIN_WIDTH: 4,
-    MAX_WIDTH: 50,
-    WIDTH_PADDING: 2,
+    MIN_WIDTH: 3,
+    MAX_WIDTH: 60,
+    MDW: 7,            // 기본 글꼴(Calibri 11) 숫자 한 글자 폭(px) = 엑셀 칸 넓이 1
+    CELL_PAD_PX: 5,    // 엑셀이 칸마다 더하는 좌우 여백(px)
+    SAFE_PX: 3,        // 글자가 잘리지 않도록 더하는 여유(px)
+    SAFE_PER_CHAR: 0.2,  // 글자 수에 비례한 여유(px)
     // (1)번 파일과 동일한 인쇄 여백(인치)
     MARGINS: { left: 0.3937, right: 0.7087, top: 0.3937, bottom: 0, header: 0, footer: 0 },
     PAPER_A4: 9,
@@ -201,10 +191,28 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return String(v);
   }
 
-  function displayWidth(v) {
-    var s = plain(v), w = 0;
-    for (var ch of s) w += WIDE.test(ch) ? 2 : 1;
-    return w;
+  // 글자 폭(px) 어림 계산 - 브라우저에서 맑은 고딕을 쓸 수 없을 때만 사용
+  function heuristicPx(text, font) {
+    var scale = (font.size || 10) / 10, bold = font.bold ? 1.06 : 1, w = 0;
+    for (var ch of text) {
+      var px;
+      if (WIDE.test(ch)) px = 13.3;
+      else if (/[0-9]/.test(ch)) px = 7.0;
+      else if (/[A-Z]/.test(ch)) px = 8.2;
+      else if (/[a-z]/.test(ch)) px = 6.9;
+      else if (ch === " ") px = 3.8;
+      else if (/[()\[\]]/.test(ch)) px = 4.6;
+      else if (/[_]/.test(ch)) px = 6.6;
+      else if (/[\/\-.,:;]/.test(ch)) px = 4.6;
+      else px = 7.5;
+      w += px;
+    }
+    return w * scale * bold;
+  }
+
+  function fontOf(cell) {
+    var f = cell.font || {};
+    return { name: f.name || "맑은 고딕", size: f.size || 10, bold: !!f.bold };
   }
 
   // 엑셀 '텍스트 오름차순': 대소문자 무시, 빈칸은 맨 뒤
@@ -224,7 +232,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return s;
   }
 
-  function processSheet(ws, onePage) {
+  function processSheet(ws, onePage, ctx) {
     var maxCol = ws.columnCount, headerRow = null, r, c;
     for (r = 1; r <= Math.min(ws.rowCount, 20) && headerRow === null; r++) {
       for (c = 1; c <= maxCol; c++) {
@@ -268,12 +276,24 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     // 행 높이
     for (r = 1; r <= last; r++) ws.getRow(r).height = CFG.ROW_HEIGHT;
 
-    // 칸 넓이: 가장 긴 글자에 맞춤
+    // 칸 넓이: 실제 글자 폭(px)으로 재서 가장 긴 글자에 딱 맞춤
+    var measure = ctx.measure || heuristicPx;
     for (c = 1; c <= maxCol; c++) {
-      var longest = 0;
-      for (r = headerRow; r <= last; r++) longest = Math.max(longest, displayWidth(ws.getCell(r, c).value));
-      var w = Math.min(Math.max(longest + CFG.WIDTH_PADDING, CFG.MIN_WIDTH), CFG.MAX_WIDTH);
-      ws.getColumn(c).width = Math.round(w * 10) / 10;
+      var maxPx = 0;
+      for (r = headerRow; r <= last; r++) {
+        var cell = ws.getCell(r, c), text = plain(cell.value);
+        if (text === "") continue;
+        var px = measure(text, fontOf(cell)) + CFG.SAFE_PX + CFG.SAFE_PER_CHAR * text.length;
+        if (px > maxPx) maxPx = px;
+      }
+      var w = (maxPx + CFG.CELL_PAD_PX) / CFG.MDW;
+      w = Math.min(Math.max(w, CFG.MIN_WIDTH), CFG.MAX_WIDTH);
+      ws.getColumn(c).width = Math.round(w * 100) / 100;
+      // 줄바꿈 끄기: 칸이 딱 맞을 때 마지막 단어가 아래 줄로 넘어가 잘리는 것을 방지
+      for (r = headerRow; r <= last; r++) {
+        var cc = ws.getCell(r, c);
+        cc.alignment = Object.assign({}, cc.alignment, { wrapText: false });
+      }
     }
 
     // 인쇄 설정: A4 가로, 가로폭 1페이지, 제목 행 반복
@@ -302,7 +322,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     var done = 0, firstErr = null, preview = null;
     wb.worksheets.forEach(function (ws) {
       try {
-        var res = processSheet(ws, !!opts.onePage);
+        var res = processSheet(ws, !!opts.onePage, { measure: opts.measure });
         done += res.count;
         preview = preview || res.preview;
       } catch (e) { firstErr = firstErr || e; }
@@ -320,6 +340,22 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 (function () {
   var $ = function (id) { return document.getElementById(id); };
   var results = [], cur = -1;
+
+  // 맑은 고딕이 설치된 PC(윈도우)에서는 실제 글자 폭을 재고, 없으면 어림 계산으로 대신함
+  var measure = (function () {
+    var ctx = null;
+    try { ctx = document.createElement("canvas").getContext("2d"); } catch (e) { ctx = null; }
+    if (!ctx) return null;
+    function w(font, text) { ctx.font = font; return ctx.measureText(text).width; }
+    var probe = "가나다라마바사abcXYZ0123()[]_/-";
+    var installed = w('13px "Malgun Gothic", serif', probe) === w('13px "Malgun Gothic", sans-serif', probe) &&
+                    w('13px "Malgun Gothic", serif', probe) !== w('13px "__none__", serif', probe);
+    if (!installed) return null;
+    return function (text, f) {
+      var px = (f.size || 10) * 96 / 72;
+      return w((f.bold ? "bold " : "") + px + 'px "Malgun Gothic", sans-serif', text);
+    };
+  })();
 
   function download(blob, name) {
     var a = document.createElement("a");
@@ -344,47 +380,19 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     $("dl-main").disabled = !r;
   }
 
-  function renderTable() {
-    var r = results[cur], thead = $("thead"), tbody = $("tbody");
-    thead.textContent = ""; tbody.textContent = "";
-    if (!r) { $("empty").style.display = ""; $("cnt").textContent = ""; return; }
-    $("empty").style.display = "none";
-    var h = r.preview.headers, qi = h.indexOf("수량");
-    var tr = document.createElement("tr");
-    h.forEach(function (name, i) {
-      var th = document.createElement("th"); th.textContent = name;
-      if (i === qi) th.className = "num"; tr.appendChild(th);
-    });
-    thead.appendChild(tr);
-    var q = $("q").value.trim().toLowerCase(), shown = 0;
-    r.preview.rows.forEach(function (row) {
-      if (q && row.join(" ").toLowerCase().indexOf(q) < 0) return;
-      shown++;
-      var tr2 = document.createElement("tr");
-      row.forEach(function (v, i) {
-        var td = document.createElement("td"); td.textContent = v;
-        if (i === qi) td.className = "num"; tr2.appendChild(td);
-      });
-      tbody.appendChild(tr2);
-    });
-    $("cnt").textContent = r.preview.rows.length + "건 중 " + shown + "건 표시";
-  }
-
   function renderList() {
     var ul = $("results"); ul.textContent = "";
     results.forEach(function (r, i) {
       var li = document.createElement("li"); if (i === cur) li.className = "cur";
       var name = document.createElement("span"); name.className = "name"; name.textContent = r.name; li.appendChild(name);
       var st = document.createElement("span"); st.className = "ok"; st.textContent = r.rows + "건 정렬 완료"; li.appendChild(st);
-      var v = document.createElement("button"); v.className = "btn ghost sm"; v.textContent = "미리보기";
-      v.onclick = function () { cur = i; refresh(); }; li.appendChild(v);
       var d = document.createElement("button"); d.className = "btn sm"; d.textContent = "다운로드";
       d.onclick = function () { download(r.blob, r.outName); }; li.appendChild(d);
       ul.appendChild(li);
     });
   }
 
-  function refresh() { updateStats(); renderList(); renderTable(); }
+  function refresh() { updateStats(); renderList(); }
 
   function addError(fileName, msg) {
     var li = document.createElement("li");
@@ -400,7 +408,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       var f = files[i];
       if (!/\.xlsx$/i.test(f.name)) { addError(f.name, ".xlsx 파일만 지원합니다"); continue; }
       try {
-        var res = await SabangnetSorter.sortWorkbook(ExcelJS, await f.arrayBuffer(), { onePage: $("mode").value === "one" });
+        var res = await SabangnetSorter.sortWorkbook(ExcelJS, await f.arrayBuffer(), { onePage: $("mode").value === "one", measure: measure || undefined });
         var item = {
           name: f.name, rows: res.rows, preview: res.preview,
           outName: f.name.replace(/\.xlsx$/i, "") + "_정렬완료.xlsx",
@@ -415,8 +423,6 @@ https://github.com/nodeca/pako/blob/main/LICENSE
 
   $("file").addEventListener("change", function () { handle(this.files); this.value = ""; });
   $("dl-main").addEventListener("click", function () { var r = results[cur]; if (r) download(r.blob, r.outName); });
-  $("q").addEventListener("input", renderTable);
-  $("reset").addEventListener("click", function () { $("q").value = ""; renderTable(); });
 
   var panel = $("panel");
   ["dragenter", "dragover"].forEach(function (t) { panel.addEventListener(t, function (e) { e.preventDefault(); panel.classList.add("over"); }); });
