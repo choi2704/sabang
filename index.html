@@ -94,7 +94,7 @@
           <option value="one">전체를 1페이지에 맞춤 (글자 작아짐)</option>
         </select>
       </div>
-      <p class="hint">엑셀을 올리면 자동으로 정렬됩니다. 파일을 이 영역에 끌어다 놓아도 돼요. 정렬: 옵션(수집) 오름차순 → 모델명 오름차순 · 행 높이 18 · A4 가로 인쇄.</p>
+      <p class="hint">엑셀을 올리면 자동으로 정렬됩니다. 파일을 이 영역에 끌어다 놓아도 돼요. 정렬: 히이크(H) → 리안 오프라인 → 리안 온라인(모델명 4번째 글자 Q), 각각 모델명·옵션(수집) 순 · 행 높이 18 · A4 가로 인쇄.</p>
     </div>
 
     <ul id="results"></ul>
@@ -103,7 +103,8 @@
       <summary>적용되는 작업</summary>
       <ul>
         <li>행 높이 18</li>
-        <li>정렬: 옵션(수집) 오름차순 → 모델명 오름차순 (결과적으로 모델명 1순위, 같은 모델명 안에서 옵션(수집) 순)</li>
+        <li>정렬 순서: ① 히이크(모델명이 H로 시작) → ② 리안 오프라인(R로 시작, 4번째 글자가 Q가 아님) → ③ 리안 온라인(R로 시작, 4번째 글자가 Q)</li>
+        <li>각 구분 안에서는 모델명 오름차순, 같은 모델명이면 옵션(수집) 오름차순</li>
         <li>칸 넓이: 열별 가장 긴 글자에 딱 맞게 자동으로 줄임 (맑은 고딕 실제 글자 폭 기준)</li>
         <li>인쇄: A4 가로, 가로폭 1페이지에 맞춤, 제목 행 반복</li>
         <li>저장 이름: 원본이름_정렬완료.xlsx (원본 파일은 바뀌지 않음)</li>
@@ -167,6 +168,11 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     ROW_HEIGHT: 18,
     SORT_COLUMNS: ["옵션(수집)", "모델명"], // 엑셀에서 정렬한 순서 (나중에 한 것이 1순위)
     HEADER_KEY: "모델명",
+    // 브랜드/구분 순서: 히이크(H로 시작) → 리안 오프라인 → 리안 온라인(모델명 4번째 글자가 Q) → 그 외
+    HEEK_PREFIX: "H",
+    RIAN_PREFIX: "R",
+    ONLINE_CHAR: "Q",
+    ONLINE_POS: 4,     // 모델명의 몇 번째 글자를 볼지 (1부터)
     MIN_WIDTH: 3,
     MAX_WIDTH: 60,
     MDW: 7,            // 기본 글꼴(Calibri 11) 숫자 한 글자 폭(px) = 엑셀 칸 넓이 1
@@ -226,6 +232,16 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0;
   }
 
+  // 구분 순서: 0 히이크 / 1 리안 오프라인 / 2 리안 온라인 / 3 그 외
+  function groupRank(model) {
+    var m = plain(model).trim().toUpperCase();
+    if (m === "") return 4;
+    if (m.charAt(0) === CFG.HEEK_PREFIX) return 0;
+    if (m.charAt(0) === CFG.RIAN_PREFIX)
+      return m.charAt(CFG.ONLINE_POS - 1) === CFG.ONLINE_CHAR ? 2 : 1;
+    return 3;
+  }
+
   function colLetter(n) {
     var s = "";
     while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
@@ -266,6 +282,10 @@ https://github.com/nodeca/pako/blob/main/LICENSE
       var idx = headers[name] - 1;
       rows.sort(function (a, b) { return cmp(a[idx], b[idx]); });
     });
+
+    // 마지막으로 구분 순서(히이크 → 리안 오프라인 → 리안 온라인)로 정렬: 같은 구분 안에서는 위 순서 유지
+    var mIdx = headers[CFG.HEADER_KEY] - 1;
+    rows.sort(function (a, b) { return groupRank(a[mIdx]) - groupRank(b[mIdx]); });
 
     rows.forEach(function (row, i) {
       row.forEach(function (v, j) {
@@ -331,7 +351,7 @@ https://github.com/nodeca/pako/blob/main/LICENSE
     return { buffer: await wb.xlsx.writeBuffer(), rows: done, preview: preview };
   }
 
-  var api = { sortWorkbook: sortWorkbook, CFG: CFG };
+  var api = { sortWorkbook: sortWorkbook, CFG: CFG, groupRank: groupRank };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SabangnetSorter = api;
 })(typeof window !== "undefined" ? window : globalThis);

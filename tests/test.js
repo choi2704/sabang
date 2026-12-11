@@ -1,7 +1,7 @@
 // 사용법: node tests/test.js 입력.xlsx [기준(수작업).xlsx]
 const path = require("path");
 const ExcelJS = require("exceljs");
-const { sortWorkbook } = require("../src/sorter.js");
+const { sortWorkbook, groupRank } = require("../src/sorter.js");
 const fs = require("fs");
 
 (async () => {
@@ -13,6 +13,9 @@ const fs = require("fs");
   console.log("rows", rows, "| heights ok:", [...Array(ws.rowCount)].every((_, i) => ws.getRow(i + 1).height === 18));
   console.log("widths", ws.columns.map(c => c.width));
   console.log("pageSetup", JSON.stringify(ws.pageSetup));
+  const models = []; for (let r = 2; r <= ws.rowCount; r++) models.push(ws.getCell(r, 5).value);
+  const ranks = models.map(groupRank);
+  console.log("구분 순서 올바름:", ranks.every((v, i) => i === 0 || ranks[i - 1] <= v), "| 구분별 건수(히이크/리안오프라인/리안온라인/그외):", [0,1,2,3].map(k => ranks.filter(x => x === k).length).join("/"));
   if (ref) {
     const rb = new ExcelJS.Workbook();
     await rb.xlsx.load(fs.readFileSync(ref));

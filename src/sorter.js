@@ -8,6 +8,11 @@
     ROW_HEIGHT: 18,
     SORT_COLUMNS: ["옵션(수집)", "모델명"], // 엑셀에서 정렬한 순서 (나중에 한 것이 1순위)
     HEADER_KEY: "모델명",
+    // 브랜드/구분 순서: 히이크(H로 시작) → 리안 오프라인 → 리안 온라인(모델명 4번째 글자가 Q) → 그 외
+    HEEK_PREFIX: "H",
+    RIAN_PREFIX: "R",
+    ONLINE_CHAR: "Q",
+    ONLINE_POS: 4,     // 모델명의 몇 번째 글자를 볼지 (1부터)
     MIN_WIDTH: 3,
     MAX_WIDTH: 60,
     MDW: 7,            // 기본 글꼴(Calibri 11) 숫자 한 글자 폭(px) = 엑셀 칸 넓이 1
@@ -67,6 +72,16 @@
     return x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0;
   }
 
+  // 구분 순서: 0 히이크 / 1 리안 오프라인 / 2 리안 온라인 / 3 그 외
+  function groupRank(model) {
+    var m = plain(model).trim().toUpperCase();
+    if (m === "") return 4;
+    if (m.charAt(0) === CFG.HEEK_PREFIX) return 0;
+    if (m.charAt(0) === CFG.RIAN_PREFIX)
+      return m.charAt(CFG.ONLINE_POS - 1) === CFG.ONLINE_CHAR ? 2 : 1;
+    return 3;
+  }
+
   function colLetter(n) {
     var s = "";
     while (n > 0) { var m = (n - 1) % 26; s = String.fromCharCode(65 + m) + s; n = Math.floor((n - 1) / 26); }
@@ -107,6 +122,10 @@
       var idx = headers[name] - 1;
       rows.sort(function (a, b) { return cmp(a[idx], b[idx]); });
     });
+
+    // 마지막으로 구분 순서(히이크 → 리안 오프라인 → 리안 온라인)로 정렬: 같은 구분 안에서는 위 순서 유지
+    var mIdx = headers[CFG.HEADER_KEY] - 1;
+    rows.sort(function (a, b) { return groupRank(a[mIdx]) - groupRank(b[mIdx]); });
 
     rows.forEach(function (row, i) {
       row.forEach(function (v, j) {
@@ -172,7 +191,7 @@
     return { buffer: await wb.xlsx.writeBuffer(), rows: done, preview: preview };
   }
 
-  var api = { sortWorkbook: sortWorkbook, CFG: CFG };
+  var api = { sortWorkbook: sortWorkbook, CFG: CFG, groupRank: groupRank };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.SabangnetSorter = api;
 })(typeof window !== "undefined" ? window : globalThis);
