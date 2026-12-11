@@ -1,0 +1,12 @@
+{
+  "name": "sabangnet-sorter",
+  "version": "2.0.0",
+  "private": true,
+  "description": "사방넷 주문내역 엑셀 자동 정렬기 (브라우저용)",
+  "scripts": {
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "exceljs": "4.4.0"
+  }
+}
